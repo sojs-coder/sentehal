@@ -1,0 +1,18 @@
+# allow-list: only these files are published. Scripts, corpus.db (contains script lines), tatoeba.txt,
+# checkpoints, .venv and class notes stay local.
+*
+!.gitignore
+!README.md
+!index.html
+!data.js
+!translate.js
+!test.js
+!model/
+!model/model.js
+!model/gpt.py
+!model/weights.bin
+!model/weights.json
+!tools/
+!tools/build.py
+!tools/corpus.js
+!tools/synth.js

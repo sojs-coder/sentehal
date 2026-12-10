@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentəhal translator</title>
+<style>
+  /* matches matthieufuller.com: warm paper, near-black ink, Cormorant Garamond, light large headings, #bbb underlines */
+  :root { --bg:#f6f6f3; --card:#fdfdfb; --ink:#111; --body:#444; --mute:#777; --line:#e3e3dd; --surface:#e9e9e4; --hit:#efefe9; --miss:#a33; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 1.15rem/1.55 "Cormorant Garamond", "Iowan Old Style", "Times New Roman", serif; }
+  main { max-width: 45rem; margin: 0 auto; padding: clamp(3rem, 8vw, 6rem) 1.5rem 4rem; }
+  h1 { font-size: clamp(2.4rem, 6vw, 4.2rem); font-weight: 400; letter-spacing: -0.035em; line-height: 1; margin: 0 0 0.5rem; }
+  .lede { color: var(--body); margin: 0 0 2rem; font-size: clamp(1.05rem, 1.35vw, 1.3rem); }
+  h2 { font-size: clamp(1.6rem, 3vw, 2.4rem); font-weight: 400; letter-spacing: -0.03em; line-height: 1; margin: 0 0 1rem; }
+  a { color: var(--ink); text-decoration-color: #bbb; text-underline-offset: 0.15em; }
+  a:hover, a:focus-visible { text-decoration-color: currentColor; }
+  button, input, textarea { font: inherit; color: var(--ink); }
+  .bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.6rem; }
+  .dir button, .keys button, .chat button { border: 1px solid #bbb; background: transparent; padding: 0.2rem 0.8rem; border-radius: 4px; cursor: pointer; }
+  .dir button:hover, .keys button:hover, .chat button:hover { border-color: var(--ink); }
+  .dir button[aria-pressed=true], .chat button { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .keys button { min-width: 2.1rem; padding: 0.15rem 0.4rem; }
+  textarea, .chat input { width: 100%; padding: 0.8rem 1rem; border: 1px solid var(--line); border-radius: 4px; background: var(--card); resize: vertical; }
+  textarea#in { min-height: 6rem; font-size: 1.3rem; }
+  textarea:focus, input:focus { outline: 1px solid var(--ink); outline-offset: -1px; }
+  button:focus-visible, input[type=checkbox]:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+  .gloss { margin: 1.2rem 0 0.6rem; font-size: clamp(1.3rem, 2vw, 1.6rem); letter-spacing: -0.01em; }
+  .gloss span { margin-right: 0.35em; }
+  .gloss .punct { margin-left: -0.35em; }
+  .gloss .amb { border-bottom: 1px dotted var(--mute); }
+  .gloss .none { color: var(--miss); }
+  .tokens { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.6rem; margin-top: 1rem; }
+  .tok { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 0.6rem 0.8rem; }
+  .tok h3 { margin: 0 0 0.3rem; font-size: 1.2rem; font-weight: 600; }
+  .tok ol { margin: 0; padding-left: 1.2rem; }
+  .tok li { margin: 0.15rem 0; }
+  .tok li:first-child { background: var(--hit); border-radius: 4px; margin-left: -0.25rem; padding-left: 0.25rem; }
+  .w { font-weight: 600; }
+  .meta { color: var(--mute); font-size: 0.95rem; }
+  .tag { display: inline-block; font-size: 0.8rem; letter-spacing: 0.04em; padding: 0 0.4rem; border-radius: 4px; background: var(--surface); color: var(--body); margin-left: 0.15rem; }
+  .miss { color: var(--miss); font-size: 1rem; }
+  .chat { margin-top: clamp(4rem, 10vw, 7rem); }
+  .chat textarea { min-height: 3.5rem; font-size: 1rem; color: var(--body); }
+  #log { margin: 1rem 0; display: flex; flex-direction: column; gap: 0.5rem; }
+  #log .u, #log .m { padding: 0.5rem 0.9rem; border-radius: 4px; max-width: 85%; }
+  #log .u { align-self: flex-end; background: var(--ink); color: var(--bg); }
+  #log .m { align-self: flex-start; background: var(--card); border: 1px solid var(--line); }
+  .chat form { display: flex; gap: 0.5rem; }
+  details { margin-top: clamp(3rem, 8vw, 5rem); color: var(--body); font-size: 1.05rem; }
+  summary { cursor: pointer; color: var(--ink); }
+  details table { border-collapse: collapse; margin: 0.6rem 0; }
+  details td, details th { border: 1px solid var(--line); padding: 0.15rem 0.6rem; text-align: left; font-weight: 400; }
+  details th { color: var(--ink); }
+  footer { margin-top: 3rem; color: var(--mute); font-size: 0.95rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sentəhal</h1>
+  <p class="lede">A translator for the LIGN 005 class conlang: rule-based conjugation and word order, plus a 10.8M-parameter GPT trained on 770k sentence pairs. It runs entirely in your browser.</p>
+  <div class="bar">
+    <div class="dir" role="group" aria-label="Direction">
+      <button id="d-en" aria-pressed="true">Ours → English</button>
+      <button id="d-ours" aria-pressed="false">English → Ours</button>
+    </div>
+    <label class="meta"><input type="checkbox" id="gpt-on"> Mini GPT</label>
+    <span class="meta" id="count"></span>
+  </div>
+  <div class="bar keys" id="keys" aria-label="Insert special character"></div>
+  <textarea id="in" placeholder="Mi zūlka gləi." autofocus spellcheck="false"></textarea>
+  <div class="gloss" id="gloss" aria-live="polite"></div>
+  <div class="gloss" id="gpt" aria-live="polite" hidden></div>
+  <div class="tokens" id="out"></div>
+
+  <section class="chat" aria-labelledby="chat-h">
+    <h2 id="chat-h">Chat with the mini GPT</h2>
+    <label class="meta" for="sys">System prompt (kept at the start of every prompt)</label>
+    <textarea id="sys" spellcheck="false">The following is a transcript of a conversation between two friends speaking Sentəhal.</textarea>
+    <div id="log" aria-live="polite"></div>
+    <form id="chat-f"><input id="msg" placeholder="Say something (English or Sentəhal)" autocomplete="off" aria-label="Message"><button>Send</button></form>
+    <p class="meta">A 10.8M-parameter model trained only on translation pairs, with a 192-character memory: it replies with a Sentəhal sentence and its English, loosely steered by the prompt. Older turns fall out of memory first.</p>
+  </section>
+
+  <details>
+    <summary>Affix cheat sheet (from grammar notes)</summary>
+    <p>Order: SOV. Adjectives follow nouns; prepositions follow their object. No articles.</p>
+    <table>
+      <tr><th>Verb</th><th>1st</th><th>2nd</th><th>3rd</th></tr>
+      <tr><td>past -i</td><td>-i</td><td>-im</td><td>-il</td></tr>
+      <tr><td>present -a</td><td>-a</td><td>-am</td><td>-al</td></tr>
+      <tr><td>future -e</td><td>-e</td><td>-em</td><td>-el</td></tr>
+      <tr><td>imperative -pa</td><td>-pa</td><td>-pam</td><td>-pal</td></tr>
+    </table>
+    <p>English → Ours conjugates verbs (tense from will / was / -ed / did / have; person from the subject: I, we = 1st, you = 2nd, others = 3rd; a sentence starting with a bare verb is imperative) and reorders to subject, objects, other phrases, verb. Modals take the ending with the bare verb before them; <i>nu</i> goes right before the conjugated word; possessives are dropped. The cards below still list every candidate word; a red <span style="color:var(--miss)">?word</span> is not in the lexicon.</p>
+    <p>Noun object (accusative): <b>-ka</b>. Typing without diacritics or ʼ works as a fallback (zul → zūl).</p>
+  </details>
+  <footer>Training sentences from <a href="https://tatoeba.org">Tatoeba</a> (CC BY 2.0 FR). By <a href="https://matthieufuller.com">Matthieu Fuller</a>.</footer>
+</main>
+<script src="data.js"></script>
+<script src="translate.js"></script>
+<script src="model/model.js"></script>
+<script>
+  const ix = index(LEXICON);
+  const $ = id => document.getElementById(id);
+  let dir = 'en';
+  $('count').textContent = LEXICON.length + ' words';
+
+  const keys = ['ʼ', 'ə', 'æ', 'ŋ', 'ā', 'ē', 'ī', 'ō', 'ū', 'ǣ', 'ə̄'];
+  for (const k of keys) {
+    const b = document.createElement('button');
+    b.textContent = k; b.title = 'Insert ' + k;
+    b.onclick = () => { const t = $('in'); t.setRangeText(k, t.selectionStart, t.selectionEnd, 'end'); t.focus(); run(); };
+    $('keys').append(b);
+  }
+
+  function setDir(d) {
+    dir = d;
+    $('d-en').setAttribute('aria-pressed', d === 'en');
+    $('d-ours').setAttribute('aria-pressed', d === 'ours');
+    $('keys').style.display = d === 'en' ? '' : 'none';
+    $('in').placeholder = d === 'en' ? 'Mi zūlka gləi.' : 'I read the book.';
+    run();
+  }
+  $('d-en').onclick = () => setDir('en');
+  $('d-ours').onclick = () => setDir('ours');
+
+  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function run() {
+    const text = $('in').value;
+    const res = dir === 'en' ? toEnglish(ix, text) : toConlang(ix, text);
+    // English -> ours: conjugated, reordered sentence; ours -> English: first option per token
+    if (dir === 'ours') $('gloss').innerHTML = esc(sentence(ix, text)).replace(/\?([a-z-]+)/g, '<span class="none">?$1</span>');
+    else $('gloss').innerHTML = res.map(r => {
+      if (r.punctuation) return `<span class="punct">${esc(r.src)}</span>`;
+      if (r.note) return '';
+      if (!r.options.length) return `<span class="none">?${esc(r.src)}</span>`;
+      const o = r.options[0], label = dir === 'en' ? o.entry.en : o.entry.w;
+      return `<span class="${r.options.length > 1 ? 'amb' : ''}" title="${r.options.length} option(s)">${esc(label)}</span>`;
+    }).join('');
+    $('out').innerHTML = res.filter(r => !r.punctuation).map(r => `<div class="tok"><h3>${esc(r.src)}</h3>${
+      r.options.length ? '<ol>' + r.options.map(({ entry: e, tags }) => {
+        const [main, sub] = dir === 'en' ? [e.en, e.w] : [e.w, e.en];
+        return `<li><span class="w">${esc(main)}</span> <span class="meta">${esc(sub)} · ${esc(e.c || '?')}</span>${
+          tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}${e.n ? `<div class="meta">${esc(e.n)}</div>` : ''}</li>`;
+      }).join('') + '</ol>' : r.note ? `<div class="meta">dropped: ${esc(r.note)}</div>` : '<div class="miss">not in lexicon</div>'}</div>`).join('');
+  }
+  $('in').addEventListener('input', run);
+
+  // Mini GPT: 22 MB of weights, loaded the first time the box is ticked; runs ~0.5 s after typing stops
+  let gpt = null, timer = 0;
+  function runGpt() {
+    if (!$('gpt-on').checked) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const text = $('in').value.trim();
+      $('gpt').innerHTML = text ? '<span class="meta">Mini GPT:</span> ' + esc(gpt.translate(text, dir === 'ours' ? 'sen' : 'en')) : '';
+    }, 400);
+  }
+  $('gpt-on').onchange = async () => {
+    $('gpt').hidden = !$('gpt-on').checked;
+    if (!$('gpt-on').checked) return;
+    if (!gpt) {
+      $('gpt').innerHTML = '<span class="meta">Loading mini GPT…</span>';
+      try { gpt = await MiniGPT.load('model/'); }
+      catch (e) { $('gpt').innerHTML = '<span class="miss">Could not load model/weights.bin. Serve the folder over http (py -m http.server), not file://.</span>'; return; }
+    }
+    runGpt();
+  };
+  $('in').addEventListener('input', runGpt);
+  $('d-en').addEventListener('click', runGpt);
+  $('d-ours').addEventListener('click', runGpt);
+
+  // chat: prompt = system prompt + turns, each turn one line in the training format; the reply starts after ⟨sen⟩
+  const turns = [];
+  $('chat-f').onsubmit = async ev => {
+    ev.preventDefault();
+    const text = $('msg').value.trim();
+    if (!text) return;
+    $('msg').value = '';
+    const add = (cls, html) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; $('log').append(d); return d; };
+    add('u', esc(text));
+    const pending = add('m', '<span class="meta">…</span>');
+    if (!gpt) { try { gpt = await MiniGPT.load('model/'); } catch (e) { pending.innerHTML = '<span class="miss">Could not load model/weights.bin (serve over http).</span>'; return; } }
+    turns.push(gpt.EN + text);
+    const sys = $('sys').value.trim() + '\n';
+    await new Promise(r => setTimeout(r));   // let the "…" paint before the blocking generate
+    const raw = gpt.complete(sys + turns.join('\n') + '\n' + gpt.SEN, { keep: sys.length });
+    const [sen, en = ''] = raw.split(gpt.EN);
+    turns.push(gpt.SEN + raw);
+    pending.innerHTML = esc(sen) + (en ? `<div class="meta">${esc(en)}</div>` : '');
+  };
+</script>
+</body>
+</html>
