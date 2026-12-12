@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(HERE, '..', 'corpus.db')
 CKPT = os.path.join(HERE, 'ckpt.pt')
 EN, SEN, END = '\x01', '\x02', '\n'          # shown as ⟨en⟩ ⟨sen⟩ in prompts
-CFG = dict(n_layer=6, n_head=6, n_embd=384, block=192, dropout=0.1)
+CFG = dict(n_layer=6, n_head=6, n_embd=384, block=512, dropout=0.1)
 TRAIN = dict(batch=128, iters=12000, lr=1e-3, min_lr=1e-4, warmup=300, eval_every=1000)
 dev = 'cuda' if torch.cuda.is_available() else 'cpu'
 sys.stdout.reconfigure(encoding='utf-8')
@@ -87,8 +87,8 @@ def lines(ps):
     random.shuffle(out)
     return ''.join(out)
 
-def load():
-    ck = torch.load(CKPT, map_location=dev)
+def load(path=CKPT):
+    ck = torch.load(path, map_location=dev)
     m = GPT(len(ck['chars']), ck['cfg']).to(dev)
     m.load_state_dict(ck['model']); m.eval()
     return m, ck['chars']
@@ -168,10 +168,76 @@ def train(resume=False):
     print(f'best val loss {best:.3f}, saved {CKPT}')
 
 
-def export():
+SYS = 'The following is a transcript of the Star Wars films.\n'
+FILMS = ('starwarsiv.txt', 'starwarsv.txt', 'starwarsvi.txt')
+
+def finetune(iters=1500, lr=1e-4):
+    """Transcript model: continue Star Wars dialogue. Each example is SYS + consecutive script lines, one
+    ⟨sen⟩Sentəhal⟨en⟩English line per spoken line (the chat renders turns the same way). Half of every batch
+    is ordinary translation pairs so translation doesn't regress."""
+    torch.manual_seed(0); random.seed(0)
+    m, chars = load()
+    stoi = {c: i for i, c in enumerate(chars)}
+    T = m.c['block']
+    db = sqlite3.connect(DB)
+    nfc = lambda t: unicodedata.normalize('NFC', t)
+    films = [[SEN + nfc(s) + EN + nfc(e) + END for e, s in
+              db.execute('SELECT en, sentehal FROM pairs WHERE source=? ORDER BY id', (f,))] for f in FILMS]
+    # ponytail: last 10% of each film held out for val loss
+    tr = [f[:int(len(f) * 0.9)] for f in films]
+    va = [f[int(len(f) * 0.9):] for f in films]
+    enc = lambda t: [stoi[c] for c in t if c in stoi]
+
+    def window(fs):
+        f = random.choice(fs)
+        i = random.randrange(len(f))
+        ids = enc(SYS + ''.join(f[i:i + 20]))   # 512 chars hold ~7 lines
+        return (ids + [stoi[END]] * (T + 1))[:T + 1]   # pad short tails with end-of-line
+
+    trans_tr, _ = split(pairs())
+    trans = enc(lines(random.sample(trans_tr, 40000)))   # ~2M chars of translation lines, for rehearsal
+
+    def batch(fs, B=64, mix=True):
+        rows = [window(fs) for _ in range(B // 2 if mix else B)]
+        while len(rows) < B:
+            j = random.randrange(len(trans) - T - 1); rows.append(trans[j:j + T + 1])
+        d = torch.tensor(rows, device=dev)
+        return d[:, :-1].contiguous(), d[:, 1:].contiguous()
+
+    @torch.no_grad()
+    def val_loss():
+        m.eval()
+        with torch.autocast(dev, torch.bfloat16):
+            l = sum(m(*batch(va, mix=False))[1].item() for _ in range(20)) / 20
+        m.train()
+        return l
+
+    opt = torch.optim.AdamW(m.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.1)
+    best = 9e9
+    m.train()
+    for it in range(iters + 1):
+        if it % 100 == 0:
+            vl = val_loss()
+            print(f'iter {it}: transcript val loss {vl:.3f}', flush=True)
+            if vl < best:
+                best = vl
+                torch.save({'model': m.state_dict(), 'iter': it, 'chars': chars, 'cfg': m.c}, CKPT_SW)
+        x, y = batch(tr)
+        with torch.autocast(dev, torch.bfloat16):
+            _, loss = m(x, y)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+        opt.step()
+    print(f'best transcript val loss {best:.3f}, saved {CKPT_SW}')
+
+CKPT_SW = os.path.join(HERE, 'ckpt-sw.pt')
+
+
+def export(path=CKPT):
     """weights.bin (float16, tensors back to back) + weights.json (layout, characters, config) for model.js"""
     import json
-    ck = torch.load(CKPT, map_location='cpu')
+    ck = torch.load(path, map_location='cpu')
     layout, off = [], 0
     with open(os.path.join(HERE, 'weights.bin'), 'wb') as f:
         for name, t in ck['model'].items():
@@ -184,8 +250,8 @@ def export():
     print(f'{off / 1e6:.1f} MB -> model/weights.bin')
 
 
-def evaluate(n=500):
-    m, chars = load()
+def evaluate(n=500, path=CKPT):
+    m, chars = load(path)
     _, va = split(pairs())
     va = va[:n]
     for to in ('sen', 'en'):
@@ -196,8 +262,9 @@ def evaluate(n=500):
 if __name__ == '__main__':
     cmd, *args = sys.argv[1:] or ['help']
     if cmd == 'train': train(resume='--resume' in args)
-    elif cmd == 'eval': evaluate()
-    elif cmd == 'export': export()
+    elif cmd == 'eval': evaluate(path=CKPT_SW if '--sw' in args else CKPT)
+    elif cmd == 'finetune': finetune()
+    elif cmd == 'export': export(CKPT_SW if '--sw' in args else CKPT)
     elif cmd == 'translate':
         m, chars = load()
         print(translate(m, chars, args[0], 'en' if '--to' in args and args[args.index('--to') + 1] == 'en' else 'sen'))

@@ -76,7 +76,7 @@
   <section class="chat" aria-labelledby="chat-h">
     <h2 id="chat-h">Chat with the mini GPT</h2>
     <label class="meta" for="sys">System prompt (kept at the start of every prompt)</label>
-    <textarea id="sys" spellcheck="false">The following is a transcript of a conversation between two friends speaking Sentəhal.</textarea>
+    <textarea id="sys" spellcheck="false">The following is a transcript of the Star Wars films.</textarea>
     <div id="log" aria-live="polite"></div>
     <form id="chat-f"><input id="msg" placeholder="Say something (English or Sentəhal)" autocomplete="off" aria-label="Message"><button>Send</button></form>
     <p class="meta">A 10.8M-parameter model trained only on translation pairs, with a 192-character memory: it replies with a Sentəhal sentence and its English, loosely steered by the prompt. Older turns fall out of memory first.</p>
@@ -183,7 +183,7 @@
     add('u', esc(text));
     const pending = add('m', '<span class="meta">…</span>');
     if (!gpt) { try { gpt = await MiniGPT.load('model/'); } catch (e) { pending.innerHTML = '<span class="miss">Could not load model/weights.bin (serve over http).</span>'; return; } }
-    turns.push(gpt.EN + text);
+    turns.push(gpt.SEN + sentence(ix, text).replace(/\?/g, '') + gpt.EN + text);   // same line format as the transcript fine-tune; ponytail: unknown words go in bare
     const sys = $('sys').value.trim() + '\n';
     await new Promise(r => setTimeout(r));   // let the "…" paint before the blocking generate
     const raw = gpt.complete(sys + turns.join('\n') + '\n' + gpt.SEN, { keep: sys.length });
